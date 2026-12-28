@@ -57,8 +57,9 @@ class MainActivity : Activity(), SensorEventListener {
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var isConnected = false
-    private var prevAudioMode = AudioManager.MODE_NORMAL
-    private var prevSpeakerOn = false
+    private var chimeMuted = false
+    private var lastCommandAtMs = 0L
+    private var commandCooldownMs = 1400L
     private var sensitivity = 16f
 
     // المؤشر السهمي العائم فوق واجهة الهاتف
@@ -204,13 +205,8 @@ class MainActivity : Activity(), SensorEventListener {
         // 4) إظهار سهم الفأرة الحقيقي العائم على شاشة الهاتف
         showOverlayArrow()
 
-        // 5) تفعيل وضع المكالمات لعزل الضوضاء تلقائياً عبر عتاد الهاتف وتقوية الصوت العادي
-        try {
-            prevAudioMode = audioManager.mode
-            prevSpeakerOn = audioManager.isSpeakerphoneOn
-            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-            audioManager.isSpeakerphoneOn = true
-        } catch (_: Exception) {}
+        // 5) كتم نغمة بدء/إيقاف الميكروفون (الطنطنة) فقط أثناء الاتصال دون المساس بصوت الوسائط
+        muteRecognitionChime(true)
         startVoiceLoop()
 
         // 6) إخفاء البرنامج في الخلفية تلقائياً
@@ -224,10 +220,7 @@ class MainActivity : Activity(), SensorEventListener {
         handler.removeCallbacksAndMessages(null)
         sensorManager.unregisterListener(this)
         stopVoiceClean()
-        try {
-            audioManager.mode = prevAudioMode
-            audioManager.isSpeakerphoneOn = prevSpeakerOn
-        } catch (_: Exception) {}
+        muteRecognitionChime(false)
         removeOverlayArrow()
 
         btnConnect.text = "غير متصل"
@@ -356,6 +349,19 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
+    private fun muteRecognitionChime(mute: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        if (mute == chimeMuted) return
+        val dir = if (mute) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
+        try {
+            audioManager.adjustStreamVolume(AudioManager.STREAM_SYSTEM, dir, 0)
+        } catch (_: Exception) {}
+        try {
+            audioManager.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, dir, 0)
+        } catch (_: Exception) {}
+        chimeMuted = mute
+    }
+
     private fun stopVoiceClean() {
         try {
             speechRecognizer?.cancel()
@@ -399,18 +405,37 @@ class MainActivity : Activity(), SensorEventListener {
                             restartVoiceLoopSoon(1000L)
                             return
                         }
-                        val waitMs = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1800L else 1300L
+                        val waitMs = when (error) {
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 2200L
+                            SpeechRecognizer.ERROR_NO_MATCH,
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 1800L
+                            else -> 1500L
+                        }
                         restartVoiceLoopSoon(waitMs)
                     }
-                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastCommandAtMs < commandCooldownMs) return
+                        val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return
+                        for (cand in list) {
+                            val c = cand.trim()
+                            if (c.isNotEmpty() && tryMatchVoiceCommand(c, false)) {
+                                lastCommandAtMs = now
+                                restartVoiceLoopSoon(900L)
+                                break
+                            }
+                        }
+                    }
                     override fun onResults(results: Bundle?) {
+                        val now = System.currentTimeMillis()
                         val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
-                        if (list.isNotEmpty()) {
-                            // فحص أفضل 5 احتمالات حتى يلتقط الأمر بدقة حتى مع الصوت العادي الهادئ
+                        if (list.isNotEmpty() && now - lastCommandAtMs >= commandCooldownMs) {
+                            // فحص أفضل 5 احتمالات حتى يلتقط الأمر بدقة مع الصوت العادي
                             var matched = false
                             for (cand in list) {
                                 val c = cand.trim()
                                 if (c.isNotEmpty() && tryMatchVoiceCommand(c, false)) {
+                                    lastCommandAtMs = now
                                     matched = true
                                     break
                                 }
@@ -420,7 +445,7 @@ class MainActivity : Activity(), SensorEventListener {
                                 if (first.isNotEmpty()) tryMatchVoiceCommand(first, true)
                             }
                         }
-                        restartVoiceLoopSoon(800L)
+                        restartVoiceLoopSoon(900L)
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
@@ -432,9 +457,10 @@ class MainActivity : Activity(), SensorEventListener {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, selectedLang)
                     putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 900L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
                     putExtra("android.speech.extra.DICTATION_MODE", false)
                 }
                 speechRecognizer?.startListening(intent)
