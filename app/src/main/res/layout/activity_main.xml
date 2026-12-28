@@ -14,9 +14,9 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="الفأرة الهوائية الصوتية"
+            android:text="الفأرة الهوائية الصوتية v1.2"
             android:textColor="#F8FAFC"
-            android:textSize="23sp"
+            android:textSize="22sp"
             android:textStyle="bold"
             android:gravity="center"
             android:paddingBottom="4dp" />
@@ -71,13 +71,23 @@
             android:textStyle="bold"
             android:textSize="15sp"
             android:backgroundTint="#2563EB"
+            android:layout_marginBottom="8dp" />
+
+        <Button
+            android:id="@+id/btnOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="تفعيل مؤشر عائم وإخفاء البرنامج (في الخلفية)"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"
+            android:textSize="14sp"
+            android:backgroundTint="#7C3AED"
             android:layout_marginBottom="12dp" />
 
-        <!-- مؤشر الاتجاه المرئي على شاشة الهاتف -->
         <FrameLayout
             android:id="@+id/radarBox"
             android:layout_width="match_parent"
-            android:layout_height="126dp"
+            android:layout_height="118dp"
             android:background="#162032"
             android:layout_marginBottom="10dp">
 
@@ -126,7 +136,7 @@
             android:layout_height="wrap_content"
             android:max="40"
             android:progress="16"
-            android:layout_marginBottom="12dp" />
+            android:layout_marginBottom="10dp" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -162,7 +172,7 @@
             android:layout_height="wrap_content"
             android:background="#162032"
             android:textColor="#E2E8F0"
-            android:text="اضغط «تحدّث بأمر صوتي» ثم انطق: انقر | يمين | مرتين | انزل | اطلع | دخول | رجوع | اكتب ..."
+            android:text="الأوامر: رفع الصوت | خفض الصوت | كتم | انقر | يمين | مرتين | انزل | اطلع | دخول | رجوع | اكتب ..."
             android:textSize="13sp"
             android:padding="11dp"
             android:layout_marginBottom="12dp" />
@@ -177,7 +187,7 @@
             <Button
                 android:id="@+id/btnLeftClick"
                 android:layout_width="0dp"
-                android:layout_height="60dp"
+                android:layout_height="58dp"
                 android:layout_weight="1"
                 android:text="نقر أيسر"
                 android:textColor="#FFFFFF"
@@ -189,7 +199,7 @@
             <Button
                 android:id="@+id/btnRightClick"
                 android:layout_width="0dp"
-                android:layout_height="60dp"
+                android:layout_height="58dp"
                 android:layout_weight="1"
                 android:text="نقر أيمن"
                 android:textColor="#FFFFFF"
@@ -204,12 +214,12 @@
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:weightSum="2"
-            android:layout_marginBottom="12dp">
+            android:layout_marginBottom="10dp">
 
             <Button
                 android:id="@+id/btnScrollUp"
                 android:layout_width="0dp"
-                android:layout_height="48dp"
+                android:layout_height="46dp"
                 android:layout_weight="1"
                 android:text="تمرير للأعلى"
                 android:textColor="#FFFFFF"
@@ -219,7 +229,7 @@
             <Button
                 android:id="@+id/btnScrollDown"
                 android:layout_width="0dp"
-                android:layout_height="48dp"
+                android:layout_height="46dp"
                 android:layout_weight="1"
                 android:text="تمرير للأسفل"
                 android:textColor="#FFFFFF"

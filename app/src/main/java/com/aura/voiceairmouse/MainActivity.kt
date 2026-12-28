@@ -5,17 +5,25 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.util.DisplayMetrics
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -27,6 +35,7 @@ import android.widget.TextView
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
@@ -38,6 +47,8 @@ class MainActivity : Activity(), SensorEventListener {
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var sensorManager: SensorManager
+    private lateinit var audioManager: AudioManager
+    private lateinit var windowManager: WindowManager
     private var gyroSensor: Sensor? = null
     private var accelSensor: Sensor? = null
     private var usingFallbackAccel = false
@@ -47,12 +58,18 @@ class MainActivity : Activity(), SensorEventListener {
     private var listeningNow = false
     private var sensitivity = 16f
 
-    // لغات التعرّف الصوتي (قابلة للتبديل بضغطة واحدة)
+    // المؤشر العائم في الخلفية فوق واجهة الهاتف
+    private var overlayView: View? = null
+    private var overlayParams: WindowManager.LayoutParams? = null
+    private var overlayX = 0f
+    private var overlayY = 0f
+    private var screenW = 1080f
+    private var screenH = 1920f
+
     private val voiceLangs = arrayOf("ar-SA", "ar-DZ", "fr-FR", "en-US")
     private val voiceLangLabels = arrayOf("عربي", "جزائري", "فرنسي", "إنجليزي")
     private var langIndex = 0
 
-    // موقع المؤشر المرئي على الهاتف
     private var dotX = 0f
     private var dotY = 0f
 
@@ -64,6 +81,7 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var cursorDot: View
     private lateinit var etIp: EditText
     private lateinit var btnToggleGyro: Button
+    private lateinit var btnOverlay: Button
     private lateinit var btnVoice: Button
     private lateinit var btnVoiceLang: Button
 
@@ -71,6 +89,10 @@ class MainActivity : Activity(), SensorEventListener {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_main)
+
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        updateScreenMetrics()
 
         tvStatus = findViewById(R.id.tvStatus)
         tvSensLabel = findViewById(R.id.tvSensLabel)
@@ -80,6 +102,7 @@ class MainActivity : Activity(), SensorEventListener {
         cursorDot = findViewById(R.id.cursorDot)
         etIp = findViewById(R.id.etIp)
         btnToggleGyro = findViewById(R.id.btnToggleGyro)
+        btnOverlay = findViewById(R.id.btnOverlay)
         btnVoice = findViewById(R.id.btnVoice)
         btnVoiceLang = findViewById(R.id.btnVoiceLang)
 
@@ -124,6 +147,16 @@ class MainActivity : Activity(), SensorEventListener {
             if (gyroActive) stopGyro() else startGyro()
         }
 
+        btnOverlay.setOnClickListener {
+            prefs.edit().putString("pc_ip", etIp.text.toString().trim()).apply()
+            if (overlayView != null) {
+                removeOverlayCursor()
+                btnOverlay.text = "تفعيل مؤشر عائم وإخفاء البرنامج (في الخلفية)"
+            } else {
+                enableOverlayAndMinimize()
+            }
+        }
+
         btnVoiceLang.setOnClickListener {
             langIndex = (langIndex + 1) % voiceLangs.size
             btnVoiceLang.text = voiceLangLabels[langIndex]
@@ -133,11 +166,7 @@ class MainActivity : Activity(), SensorEventListener {
 
         btnVoice.setOnClickListener {
             prefs.edit().putString("pc_ip", etIp.text.toString().trim()).apply()
-            if (listeningNow) {
-                stopListeningClean()
-            } else {
-                ensureAudioPermissionAndListen()
-            }
+            if (listeningNow) stopListeningClean() else ensureAudioPermissionAndListen()
         }
 
         findViewById<Button>(R.id.btnLeftClick).setOnClickListener { sendUdp("C,L") }
@@ -146,11 +175,90 @@ class MainActivity : Activity(), SensorEventListener {
         findViewById<Button>(R.id.btnScrollDown).setOnClickListener { sendUdp("S,-180") }
     }
 
+    private fun updateScreenMetrics() {
+        val dm = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.getMetrics(dm)
+        screenW = dm.widthPixels.toFloat().coerceAtLeast(320f)
+        screenH = dm.heightPixels.toFloat().coerceAtLeast(480f)
+    }
+
+    private fun enableOverlayAndMinimize() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            tvStatus.text = "اسمح أولاً بخاصية الظهور فوق التطبيقات ثم اضغط مجدداً"
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+            return
+        }
+        if (!gyroActive) startGyro()
+        showOverlayCursor()
+        btnOverlay.text = "إخفاء المؤشر العائم"
+        // إخفاء التطبيق في الخلفية ليظهر المؤشر مباشرة فوق واجهة الهاتف
+        moveTaskToBack(true)
+    }
+
+    private fun showOverlayCursor() {
+        removeOverlayCursor()
+        updateScreenMetrics()
+        overlayX = screenW / 2f
+        overlayY = screenH / 2f
+
+        val dot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#EE38BDF8"))
+                setStroke(4, Color.WHITE)
+            }
+        }
+        val sizePx = 44
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        val params = WindowManager.LayoutParams(
+            sizePx,
+            sizePx,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (overlayX - sizePx / 2f).toInt()
+            y = (overlayY - sizePx / 2f).toInt()
+        }
+        windowManager.addView(dot, params)
+        overlayView = dot
+        overlayParams = params
+    }
+
+    private fun removeOverlayCursor() {
+        val v = overlayView ?: return
+        try {
+            windowManager.removeView(v)
+        } catch (_: Exception) {}
+        overlayView = null
+        overlayParams = null
+    }
+
     private fun centerBoth() {
         dotX = 0f
         dotY = 0f
         cursorDot.translationX = 0f
         cursorDot.translationY = 0f
+        overlayX = screenW / 2f
+        overlayY = screenH / 2f
+        overlayParams?.let { p ->
+            p.x = (overlayX - 22f).toInt()
+            p.y = (overlayY - 22f).toInt()
+            overlayView?.let { v -> try { windowManager.updateViewLayout(v, p) } catch (_: Exception) {} }
+        }
         tvDirection.text = "الاتجاه: في الوسط"
         sendUdp("CENTER")
     }
@@ -161,7 +269,6 @@ class MainActivity : Activity(), SensorEventListener {
             tvStatus.text = "لا يوجد مستشعر حركة متاح في هذا الهاتف"
             return
         }
-        // توسيط مؤشر الكمبيوتر والهاتف تلقائياً عند كل تشغيل
         centerBoth()
         sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
         gyroActive = true
@@ -172,6 +279,8 @@ class MainActivity : Activity(), SensorEventListener {
     private fun stopGyro() {
         sensorManager.unregisterListener(this)
         gyroActive = false
+        removeOverlayCursor()
+        btnOverlay.text = "تفعيل مؤشر عائم وإخفاء البرنامج (في الخلفية)"
         btnToggleGyro.text = "تشغيل الفأرة الهوائية (مع توسيط المؤشر)"
         tvStatus.text = "تم إيقاف حركة المؤشر"
     }
@@ -195,7 +304,10 @@ class MainActivity : Activity(), SensorEventListener {
         }
 
         if (dx != 0f || dy != 0f) {
-            sendUdp("M,${"%.2f".format(dx)},${"%.2f".format(dy)}")
+            // استخدام Locale.US يضمن نقطة عشرية (.) دائماً ولا يكسر الخادم أبداً
+            val sx = String.format(Locale.US, "%.2f", dx)
+            val sy = String.format(Locale.US, "%.2f", dy)
+            sendUdp("M,$sx,$sy")
             updateVisualDot(dx, dy)
         }
     }
@@ -207,6 +319,17 @@ class MainActivity : Activity(), SensorEventListener {
         dotY = (dotY + dy * 0.85f).coerceIn(-maxY, maxY)
         cursorDot.translationX = dotX
         cursorDot.translationY = dotY
+
+        // تحديث المؤشر العائم فوق شاشة الهاتف إن كان مفعّلاً
+        overlayParams?.let { p ->
+            overlayX = (overlayX + dx * 1.4f).coerceIn(22f, screenW - 22f)
+            overlayY = (overlayY + dy * 1.4f).coerceIn(22f, screenH - 22f)
+            p.x = (overlayX - 22f).toInt()
+            p.y = (overlayY - 22f).toInt()
+            overlayView?.let { v ->
+                try { windowManager.updateViewLayout(v, p) } catch (_: Exception) {}
+            }
+        }
 
         val dirText = when {
             abs(dx) < 0.8f && abs(dy) < 0.8f -> "ثابت"
@@ -247,7 +370,6 @@ class MainActivity : Activity(), SensorEventListener {
         speechRecognizer = null
     }
 
-    // جلسة استماع واحدة نظيفة بدون إعادة تشغيل متكررة (تمنع تماماً صوت "طن طن" المتواصل)
     private fun listenSingleCommand() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             tvLastVoice.text = "خدمة التعرّف الصوتي غير متوفرة في هذا الهاتف."
@@ -262,17 +384,11 @@ class MainActivity : Activity(), SensorEventListener {
             try {
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
                 speechRecognizer?.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        tvLastVoice.text = "تحدّث الآن..."
-                    }
-                    override fun onBeginningOfSpeech() {
-                        tvLastVoice.text = "أسمع صوتك..."
-                    }
+                    override fun onReadyForSpeech(params: Bundle?) { tvLastVoice.text = "تحدّث الآن..." }
+                    override fun onBeginningOfSpeech() { tvLastVoice.text = "أسمع صوتك..." }
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {
-                        tvLastVoice.text = "جارٍ تحليل الأمر..."
-                    }
+                    override fun onEndOfSpeech() { tvLastVoice.text = "جارٍ تحليل الأمر..." }
                     override fun onError(error: Int) {
                         val msg = when (error) {
                             SpeechRecognizer.ERROR_AUDIO -> "خطأ في الميكروفون"
@@ -289,18 +405,13 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                     override fun onPartialResults(partialResults: Bundle?) {
                         val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                        if (!partial.isNullOrBlank()) {
-                            tvLastVoice.text = "أسمع: $partial"
-                        }
+                        if (!partial.isNullOrBlank()) tvLastVoice.text = "أسمع: $partial"
                     }
                     override fun onResults(results: Bundle?) {
                         val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
                         stopListeningClean()
-                        if (spoken.isNotEmpty()) {
-                            handleVoiceCommand(spoken)
-                        } else {
-                            tvLastVoice.text = "لم يُلتقط نص واضح."
-                        }
+                        if (spoken.isNotEmpty()) handleVoiceCommand(spoken)
+                        else tvLastVoice.text = "لم يُلتقط نص واضح."
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
@@ -327,6 +438,23 @@ class MainActivity : Activity(), SensorEventListener {
         tvLastVoice.text = "تم تنفيذ: $raw"
 
         when {
+            // رفع / خفض / كتم الصوت: يظهر مؤشر الصوت على الهاتف ويرسل الأمر للكمبيوتر أيضاً
+            text.contains("رفع الصوت") || text.contains("ارفع الصوت") || text.contains("زود الصوت") || text.contains("رقع الصوت") || text.contains("volume up") -> {
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                sendUdp("K,volup")
+            }
+            text.contains("خفض الصوت") || text.contains("نقص الصوت") || text.contains("انزل الصوت") || text.contains("volume down") -> {
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                sendUdp("K,voldown")
+            }
+            text.contains("كتم") || text.contains("mute") -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
+                }
+                sendUdp("K,mute")
+            }
             text.startsWith("اكتب ") -> sendUdp("T,${raw.substring(5).trim()}")
             text.startsWith("type ") -> sendUdp("T,${raw.substring(5).trim()}")
             text.contains("توسيط") || text.contains("وسط") || text.contains("center") -> centerBoth()
