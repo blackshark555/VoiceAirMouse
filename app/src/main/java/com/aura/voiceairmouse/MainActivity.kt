@@ -11,6 +11,9 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.media.AudioManager
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -54,6 +57,8 @@ class MainActivity : Activity(), SensorEventListener {
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var isConnected = false
+    private var prevAudioMode = AudioManager.MODE_NORMAL
+    private var prevSpeakerOn = false
     private var sensitivity = 16f
 
     // المؤشر السهمي العائم فوق واجهة الهاتف
@@ -199,7 +204,13 @@ class MainActivity : Activity(), SensorEventListener {
         // 4) إظهار سهم الفأرة الحقيقي العائم على شاشة الهاتف
         showOverlayArrow()
 
-        // 5) بدء الاستماع الصوتي المستمر حتى قطع الاتصال
+        // 5) تفعيل وضع المكالمات لعزل الضوضاء تلقائياً عبر عتاد الهاتف وتقوية الصوت العادي
+        try {
+            prevAudioMode = audioManager.mode
+            prevSpeakerOn = audioManager.isSpeakerphoneOn
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            audioManager.isSpeakerphoneOn = true
+        } catch (_: Exception) {}
         startVoiceLoop()
 
         // 6) إخفاء البرنامج في الخلفية تلقائياً
@@ -213,6 +224,10 @@ class MainActivity : Activity(), SensorEventListener {
         handler.removeCallbacksAndMessages(null)
         sensorManager.unregisterListener(this)
         stopVoiceClean()
+        try {
+            audioManager.mode = prevAudioMode
+            audioManager.isSpeakerphoneOn = prevSpeakerOn
+        } catch (_: Exception) {}
         removeOverlayArrow()
 
         btnConnect.text = "غير متصل"
@@ -389,11 +404,23 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                     override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onResults(results: Bundle?) {
-                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
-                        if (spoken.isNotEmpty()) {
-                            handleVoiceCommand(spoken)
+                        val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
+                        if (list.isNotEmpty()) {
+                            // فحص أفضل 5 احتمالات حتى يلتقط الأمر بدقة حتى مع الصوت العادي الهادئ
+                            var matched = false
+                            for (cand in list) {
+                                val c = cand.trim()
+                                if (c.isNotEmpty() && tryMatchVoiceCommand(c, false)) {
+                                    matched = true
+                                    break
+                                }
+                            }
+                            if (!matched) {
+                                val first = list.first().trim()
+                                if (first.isNotEmpty()) tryMatchVoiceCommand(first, true)
+                            }
                         }
-                        restartVoiceLoopSoon(900L)
+                        restartVoiceLoopSoon(800L)
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
@@ -404,7 +431,11 @@ class MainActivity : Activity(), SensorEventListener {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, selectedLang)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, selectedLang)
                     putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
+                    putExtra("android.speech.extra.DICTATION_MODE", false)
                 }
                 speechRecognizer?.startListening(intent)
             } catch (_: Exception) {
@@ -413,55 +444,119 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun handleVoiceCommand(raw: String) {
+    private fun tryMatchVoiceCommand(raw: String, fallbackToType: Boolean): Boolean {
         val text = raw.lowercase(Locale.ROOT).trim()
-        tvLastVoice.text = "آخر أمر: $raw"
 
         when {
-            // قطع الاتصال بالصوت
             text.contains("قطع الاتصال") || text.contains("إيقاف") || text.contains("ايقاف") ||
                 text.contains("arrêter") || text.contains("arreter") || text.contains("stop") ||
-                text.contains("déconnecter") -> {
+                text.contains("déconnecter") || text.contains("deconnecter") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
                 disconnectAll()
+                return true
             }
-            // رفع الصوت (بالعربية والفرنسية والإنجليزية)
             text.contains("رفع الصوت") || text.contains("ارفع الصوت") || text.contains("رقع الصوت") ||
-                text.contains("زود الصوت") || text.contains("monter le son") || text.contains("augmenter") ||
+                text.contains("زود الصوت") || text.contains("علي الصوت") ||
+                text.contains("monter le son") || text.contains("monte le son") || text.contains("augmenter") ||
                 text.contains("plus fort") || text.contains("volume up") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
                 audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
                 audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
                 sendUdp("K,volup")
+                return true
             }
-            // خفض الصوت
             text.contains("خفض الصوت") || text.contains("نقص الصوت") || text.contains("انزل الصوت") ||
-                text.contains("baisser le son") || text.contains("diminuer") || text.contains("moins fort") ||
-                text.contains("volume down") -> {
+                text.contains("وطي الصوت") || text.contains("baisser le son") || text.contains("baisse le son") ||
+                text.contains("diminuer") || text.contains("moins fort") || text.contains("volume down") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
                 audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
                 audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
                 sendUdp("K,voldown")
+                return true
             }
-            // كتم الصوت
             text.contains("كتم") || text.contains("muet") || text.contains("couper le son") || text.contains("mute") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
                 }
                 sendUdp("K,mute")
+                return true
             }
-            text.startsWith("اكتب ") -> sendUdp("T,${raw.substring(5).trim()}")
-            text.startsWith("écrire ") || text.startsWith("ecrire ") -> sendUdp("T,${raw.substring(7).trim()}")
-            text.startsWith("type ") -> sendUdp("T,${raw.substring(5).trim()}")
-            text.contains("توسيط") || text.contains("وسط") || text.contains("centrer") || text.contains("center") -> centerBoth()
-            text.contains("مرتين") || text.contains("double") -> sendUdp("C,D")
-            text.contains("يمين") || text.contains("clic droit") || text.contains("droit") || text.contains("right") -> sendUdp("C,R")
-            text.contains("انقر") || text.contains("اضغط") || text.contains("clique") || text.contains("clic") || text.contains("click") -> sendUdp("C,L")
-            text.contains("انزل") || text.contains("تحت") || text.contains("descendre") || text.contains("bas") || text.contains("down") -> sendUdp("S,-240")
-            text.contains("اطلع") || text.contains("فوق") || text.contains("monter") || text.contains("haut") || text.contains("up") -> sendUdp("S,240")
-            text.contains("دخول") || text.contains("موافق") || text.contains("entrer") || text.contains("valider") || text.contains("enter") -> sendUdp("K,enter")
-            text.contains("رجوع") || text.contains("امسح") || text.contains("retour") || text.contains("effacer") || text.contains("back") -> sendUdp("K,back")
-            text.contains("مسافة") || text.contains("espace") || text.contains("space") -> sendUdp("K,space")
-            text.contains("خروج") || text.contains("échap") || text.contains("esc") -> sendUdp("K,esc")
-            else -> sendUdp("T,$raw")
+            text.startsWith("اكتب ") -> {
+                tvLastVoice.text = "كتابة: ${raw.substring(5).trim()}"
+                sendUdp("T,${raw.substring(5).trim()}")
+                return true
+            }
+            text.startsWith("écrire ") || text.startsWith("ecrire ") -> {
+                tvLastVoice.text = "كتابة: ${raw.substring(7).trim()}"
+                sendUdp("T,${raw.substring(7).trim()}")
+                return true
+            }
+            text.startsWith("type ") -> {
+                tvLastVoice.text = "كتابة: ${raw.substring(5).trim()}"
+                sendUdp("T,${raw.substring(5).trim()}")
+                return true
+            }
+            text.contains("توسيط") || text.contains("وسط") || text.contains("centrer") || text.contains("centre") || text.contains("center") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                centerBoth()
+                return true
+            }
+            text.contains("مرتين") || text.contains("double") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("C,D")
+                return true
+            }
+            text.contains("يمين") || text.contains("clic droit") || text.contains("droit") || text.contains("right") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("C,R")
+                return true
+            }
+            text.contains("انقر") || text.contains("اضغط") || text.contains("clique") || text.contains("clic") ||
+                text.contains("click") || text.contains("clik") || text.contains("ok") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("C,L")
+                return true
+            }
+            text.contains("انزل") || text.contains("تحت") || text.contains("descendre") || text.contains("descend") ||
+                text.contains("bas") || text.contains("down") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("S,-240")
+                return true
+            }
+            text.contains("اطلع") || text.contains("فوق") || text.contains("monter") || text.contains("monte") ||
+                text.contains("haut") || text.contains("up") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("S,240")
+                return true
+            }
+            text.contains("دخول") || text.contains("موافق") || text.contains("entrer") || text.contains("entrée") ||
+                text.contains("valider") || text.contains("enter") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("K,enter")
+                return true
+            }
+            text.contains("رجوع") || text.contains("امسح") || text.contains("retour") || text.contains("effacer") || text.contains("back") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("K,back")
+                return true
+            }
+            text.contains("مسافة") || text.contains("espace") || text.contains("space") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("K,space")
+                return true
+            }
+            text.contains("خروج") || text.contains("échap") || text.contains("echap") || text.contains("esc") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("K,esc")
+                return true
+            }
         }
+
+        if (fallbackToType) {
+            tvLastVoice.text = "لم يُطابق أمراً (تم تجاهل الضوضاء): $raw"
+        }
+        return false
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
