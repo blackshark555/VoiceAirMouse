@@ -17,15 +17,18 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 class MainActivity : Activity(), SensorEventListener {
 
@@ -41,15 +44,28 @@ class MainActivity : Activity(), SensorEventListener {
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var gyroActive = false
-    private var voiceActive = false
+    private var listeningNow = false
     private var sensitivity = 16f
+
+    // لغات التعرّف الصوتي (قابلة للتبديل بضغطة واحدة)
+    private val voiceLangs = arrayOf("ar-SA", "ar-DZ", "fr-FR", "en-US")
+    private val voiceLangLabels = arrayOf("عربي", "جزائري", "فرنسي", "إنجليزي")
+    private var langIndex = 0
+
+    // موقع المؤشر المرئي على الهاتف
+    private var dotX = 0f
+    private var dotY = 0f
 
     private lateinit var tvStatus: TextView
     private lateinit var tvSensLabel: TextView
     private lateinit var tvLastVoice: TextView
+    private lateinit var tvDirection: TextView
+    private lateinit var radarBox: FrameLayout
+    private lateinit var cursorDot: View
     private lateinit var etIp: EditText
     private lateinit var btnToggleGyro: Button
     private lateinit var btnVoice: Button
+    private lateinit var btnVoiceLang: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,13 +75,19 @@ class MainActivity : Activity(), SensorEventListener {
         tvStatus = findViewById(R.id.tvStatus)
         tvSensLabel = findViewById(R.id.tvSensLabel)
         tvLastVoice = findViewById(R.id.tvLastVoice)
+        tvDirection = findViewById(R.id.tvDirection)
+        radarBox = findViewById(R.id.radarBox)
+        cursorDot = findViewById(R.id.cursorDot)
         etIp = findViewById(R.id.etIp)
         btnToggleGyro = findViewById(R.id.btnToggleGyro)
         btnVoice = findViewById(R.id.btnVoice)
+        btnVoiceLang = findViewById(R.id.btnVoiceLang)
 
         val prefs = getSharedPreferences("airmouse_prefs", Context.MODE_PRIVATE)
         etIp.setText(prefs.getString("pc_ip", "192.168.1.6"))
         sensitivity = prefs.getFloat("sensitivity", 16f)
+        langIndex = prefs.getInt("lang_index", 0).coerceIn(0, voiceLangs.lastIndex)
+        btnVoiceLang.text = voiceLangLabels[langIndex]
 
         val sb = findViewById<SeekBar>(R.id.sbSensitivity)
         sb.progress = sensitivity.toInt()
@@ -88,7 +110,13 @@ class MainActivity : Activity(), SensorEventListener {
             usingFallbackAccel = true
             tvStatus.text = "الهاتف لا يحتوي جايروسكوب — سيتم استخدام مستشعر التسارع"
         } else if (gyroSensor == null && accelSensor == null) {
-            tvStatus.text = "لا توجد مستشعرات حركة — يمكنك استخدام الأوامر الصوتية والأزرار"
+            tvStatus.text = "لا توجد مستشعرات حركة — استخدم الأوامر الصوتية والأزرار"
+        }
+
+        findViewById<Button>(R.id.btnCenter).setOnClickListener {
+            prefs.edit().putString("pc_ip", etIp.text.toString().trim()).apply()
+            centerBoth()
+            tvStatus.text = "تم توسيط المؤشر في منتصف الشاشة"
         }
 
         btnToggleGyro.setOnClickListener {
@@ -96,12 +124,19 @@ class MainActivity : Activity(), SensorEventListener {
             if (gyroActive) stopGyro() else startGyro()
         }
 
+        btnVoiceLang.setOnClickListener {
+            langIndex = (langIndex + 1) % voiceLangs.size
+            btnVoiceLang.text = voiceLangLabels[langIndex]
+            prefs.edit().putInt("lang_index", langIndex).apply()
+            tvLastVoice.text = "لغة الأوامر الصوتية: ${voiceLangLabels[langIndex]}"
+        }
+
         btnVoice.setOnClickListener {
             prefs.edit().putString("pc_ip", etIp.text.toString().trim()).apply()
-            if (voiceActive) {
-                stopVoice()
+            if (listeningNow) {
+                stopListeningClean()
             } else {
-                ensureAudioPermissionAndStart()
+                ensureAudioPermissionAndListen()
             }
         }
 
@@ -111,22 +146,33 @@ class MainActivity : Activity(), SensorEventListener {
         findViewById<Button>(R.id.btnScrollDown).setOnClickListener { sendUdp("S,-180") }
     }
 
+    private fun centerBoth() {
+        dotX = 0f
+        dotY = 0f
+        cursorDot.translationX = 0f
+        cursorDot.translationY = 0f
+        tvDirection.text = "الاتجاه: في الوسط"
+        sendUdp("CENTER")
+    }
+
     private fun startGyro() {
         val sensor = if (usingFallbackAccel) accelSensor else gyroSensor
         if (sensor == null) {
             tvStatus.text = "لا يوجد مستشعر حركة متاح في هذا الهاتف"
             return
         }
+        // توسيط مؤشر الكمبيوتر والهاتف تلقائياً عند كل تشغيل
+        centerBoth()
         sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
         gyroActive = true
         btnToggleGyro.text = "إيقاف الفأرة الهوائية"
-        tvStatus.text = if (usingFallbackAccel) "يعمل الآن (مستشعر التسارع)" else "يعمل الآن (جايروسكوب)"
+        tvStatus.text = if (usingFallbackAccel) "متصل الآن (مستشعر التسارع)" else "متصل الآن (جايروسكوب)"
     }
 
     private fun stopGyro() {
         sensorManager.unregisterListener(this)
         gyroActive = false
-        btnToggleGyro.text = "تشغيل الفأرة الهوائية"
+        btnToggleGyro.text = "تشغيل الفأرة الهوائية (مع توسيط المؤشر)"
         tvStatus.text = "تم إيقاف حركة المؤشر"
     }
 
@@ -139,124 +185,164 @@ class MainActivity : Activity(), SensorEventListener {
         val dx: Float
         val dy: Float
         if (!usingFallbackAccel) {
-            // في الجايروسكوب: الميلان حول محور Z أو Y يحرّك يمين/يسار، وX يحرّك أعلى/أسفل
-            val rawDx = -(z * 0.7f + y * 0.3f)
+            val rawDx = -(z * 0.72f + y * 0.28f)
             val rawDy = -x
-            dx = if (kotlin.math.abs(rawDx) > 0.04f) rawDx * sensitivity else 0f
-            dy = if (kotlin.math.abs(rawDy) > 0.04f) rawDy * sensitivity else 0f
+            dx = if (abs(rawDx) > 0.045f) rawDx * sensitivity else 0f
+            dy = if (abs(rawDy) > 0.045f) rawDy * sensitivity else 0f
         } else {
-            // بديل لأجهزة أندرويد الاقتصادية بدون جايروسكوب
-            dx = if (kotlin.math.abs(x) > 1.2f) -x * (sensitivity * 0.14f) else 0f
-            dy = if (kotlin.math.abs(y) > 1.2f) (y - 3.5f) * (sensitivity * 0.12f) else 0f
+            dx = if (abs(x) > 1.2f) -x * (sensitivity * 0.14f) else 0f
+            dy = if (abs(y) > 1.2f) (y - 3.5f) * (sensitivity * 0.12f) else 0f
         }
 
         if (dx != 0f || dy != 0f) {
-            sendUdp("M,${dx.toInt()},${dy.toInt()}")
+            sendUdp("M,${"%.2f".format(dx)},${"%.2f".format(dy)}")
+            updateVisualDot(dx, dy)
         }
+    }
+
+    private fun updateVisualDot(dx: Float, dy: Float) {
+        val maxX = (radarBox.width / 2f - 20f).coerceAtLeast(40f)
+        val maxY = (radarBox.height / 2f - 20f).coerceAtLeast(24f)
+        dotX = (dotX + dx * 0.85f).coerceIn(-maxX, maxX)
+        dotY = (dotY + dy * 0.85f).coerceIn(-maxY, maxY)
+        cursorDot.translationX = dotX
+        cursorDot.translationY = dotY
+
+        val dirText = when {
+            abs(dx) < 0.8f && abs(dy) < 0.8f -> "ثابت"
+            abs(dx) > abs(dy) -> if (dx > 0) "يمين ►" else "◄ يسار"
+            else -> if (dy > 0) "▼ أسفل" else "▲ أعلى"
+        }
+        tvDirection.text = "الاتجاه: $dirText"
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
-    private fun ensureAudioPermissionAndStart() {
+    private fun ensureAudioPermissionAndListen() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), reqAudio)
             return
         }
-        startVoice()
+        listenSingleCommand()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == reqAudio && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            startVoice()
+            listenSingleCommand()
         } else {
             tvLastVoice.text = "لم يُمنح إذن الميكروفون."
         }
     }
 
-    private fun startVoice() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            tvLastVoice.text = "خدمة التعرّف الصوتي غير متوفرة في هذا الهاتف."
-            return
-        }
-        voiceActive = true
-        btnVoice.text = "إيقاف الأوامر الصوتية"
-        listenOnce()
-    }
-
-    private fun stopVoice() {
-        voiceActive = false
-        btnVoice.text = "تشغيل الأوامر الصوتية"
+    private fun stopListeningClean() {
+        listeningNow = false
+        btnVoice.text = "تحدّث بأمر صوتي"
         try {
-            speechRecognizer?.stopListening()
+            speechRecognizer?.cancel()
             speechRecognizer?.destroy()
         } catch (_: Exception) {}
         speechRecognizer = null
     }
 
-    private fun listenOnce() {
-        if (!voiceActive) return
+    // جلسة استماع واحدة نظيفة بدون إعادة تشغيل متكررة (تمنع تماماً صوت "طن طن" المتواصل)
+    private fun listenSingleCommand() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            tvLastVoice.text = "خدمة التعرّف الصوتي غير متوفرة في هذا الهاتف."
+            return
+        }
+        stopListeningClean()
+        listeningNow = true
+        btnVoice.text = "إيقاف الاستماع..."
+        tvLastVoice.text = "جارٍ التحضير للاستماع..."
+
         handler.post {
             try {
-                speechRecognizer?.destroy()
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
                 speechRecognizer?.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
-                        tvLastVoice.text = "أستمع الآن..."
+                        tvLastVoice.text = "تحدّث الآن..."
                     }
-                    override fun onBeginningOfSpeech() {}
+                    override fun onBeginningOfSpeech() {
+                        tvLastVoice.text = "أسمع صوتك..."
+                    }
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {}
+                    override fun onEndOfSpeech() {
+                        tvLastVoice.text = "جارٍ تحليل الأمر..."
+                    }
                     override fun onError(error: Int) {
-                        if (voiceActive) handler.postDelayed({ listenOnce() }, 600)
+                        val msg = when (error) {
+                            SpeechRecognizer.ERROR_AUDIO -> "خطأ في الميكروفون"
+                            SpeechRecognizer.ERROR_CLIENT -> "تم الإلغاء"
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "إذن الميكروفون مفقود"
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "لا يوجد اتصال بالإنترنت للتعرّف الصوتي"
+                            SpeechRecognizer.ERROR_NO_MATCH -> "لم أفهم الكلام، حاول مجدداً"
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "محرّك الصوت مشغول، انتظر ثانية"
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "لم أسمع أي صوت"
+                            else -> "خطأ في التعرّف الصوتي ($error)"
+                        }
+                        tvLastVoice.text = msg
+                        stopListeningClean()
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (!partial.isNullOrBlank()) {
+                            tvLastVoice.text = "أسمع: $partial"
+                        }
                     }
                     override fun onResults(results: Bundle?) {
-                        val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        val spoken = list?.firstOrNull()?.trim() ?: ""
+                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
+                        stopListeningClean()
                         if (spoken.isNotEmpty()) {
                             handleVoiceCommand(spoken)
+                        } else {
+                            tvLastVoice.text = "لم يُلتقط نص واضح."
                         }
-                        if (voiceActive) handler.postDelayed({ listenOnce() }, 300)
                     }
-                    override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
+
+                val selectedLang = voiceLangs[langIndex]
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-DZ")
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, selectedLang)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, selectedLang)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
                 }
                 speechRecognizer?.startListening(intent)
-            } catch (_: Exception) {
-                if (voiceActive) handler.postDelayed({ listenOnce() }, 1000)
+            } catch (e: Exception) {
+                tvLastVoice.text = "تعذّر تشغيل الصوت: ${e.message}"
+                stopListeningClean()
             }
         }
     }
 
     private fun handleVoiceCommand(raw: String) {
         val text = raw.lowercase().trim()
-        tvLastVoice.text = "تم سماع: $raw"
+        tvLastVoice.text = "تم تنفيذ: $raw"
 
         when {
             text.startsWith("اكتب ") -> sendUdp("T,${raw.substring(5).trim()}")
             text.startsWith("type ") -> sendUdp("T,${raw.substring(5).trim()}")
+            text.contains("توسيط") || text.contains("وسط") || text.contains("center") -> centerBoth()
             text.contains("مرتين") || text.contains("double") -> sendUdp("C,D")
-            text.contains("يمين") || text.contains("right") -> sendUdp("C,R")
-            text.contains("انقر") || text.contains("اضغط") || text.contains("click") -> sendUdp("C,L")
-            text.contains("انزل") || text.contains("تحت") || text.contains("down") -> sendUdp("S,-240")
-            text.contains("اطلع") || text.contains("فوق") || text.contains("up") -> sendUdp("S,240")
-            text.contains("دخول") || text.contains("موافق") || text.contains("enter") -> sendUdp("K,enter")
-            text.contains("رجوع") || text.contains("امسح") || text.contains("back") -> sendUdp("K,back")
+            text.contains("يمين") || text.contains("right") || text.contains("droit") -> sendUdp("C,R")
+            text.contains("انقر") || text.contains("اضغط") || text.contains("click") || text.contains("clique") -> sendUdp("C,L")
+            text.contains("انزل") || text.contains("تحت") || text.contains("down") || text.contains("bas") -> sendUdp("S,-240")
+            text.contains("اطلع") || text.contains("فوق") || text.contains("up") || text.contains("haut") -> sendUdp("S,240")
+            text.contains("دخول") || text.contains("موافق") || text.contains("enter") || text.contains("valider") -> sendUdp("K,enter")
+            text.contains("رجوع") || text.contains("امسح") || text.contains("back") || text.contains("retour") -> sendUdp("K,back")
             text.contains("مسافة") || text.contains("space") -> sendUdp("K,space")
             text.contains("خروج") || text.contains("esc") -> sendUdp("K,esc")
             else -> sendUdp("T,$raw")
         }
     }
 
-    // أزرار الصوت الجانبية للنقر بدون لمس الشاشة (مفيد جداً للشاشات المعطّلة)
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
             sendUdp("C,L")
@@ -288,7 +374,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onDestroy() {
         stopGyro()
-        stopVoice()
+        stopListeningClean()
         executor.shutdownNow()
         super.onDestroy()
     }

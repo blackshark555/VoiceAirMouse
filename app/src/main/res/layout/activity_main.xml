@@ -9,17 +9,17 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="20dp">
+        android:padding="18dp">
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="الفأرة الهوائية الصوتية"
             android:textColor="#F8FAFC"
-            android:textSize="24sp"
+            android:textSize="23sp"
             android:textStyle="bold"
             android:gravity="center"
-            android:paddingBottom="6dp" />
+            android:paddingBottom="4dp" />
 
         <TextView
             android:id="@+id/tvStatus"
@@ -27,42 +27,89 @@
             android:layout_height="wrap_content"
             android:text="غير متصل — أدخل عنوان الكمبيوتر"
             android:textColor="#93C5FD"
-            android:textSize="14sp"
+            android:textSize="13.5sp"
             android:gravity="center"
-            android:paddingBottom="18dp" />
+            android:paddingBottom="12dp" />
 
-        <TextView
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="عنوان الكمبيوتر (IP)"
-            android:textColor="#CBD5E1"
-            android:textSize="13sp"
-            android:paddingBottom="4dp" />
+            android:orientation="horizontal"
+            android:layout_marginBottom="10dp">
 
-        <EditText
-            android:id="@+id/etIp"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="#1E293B"
-            android:textColor="#FFFFFF"
-            android:textColorHint="#64748B"
-            android:hint="192.168.1.6"
-            android:text="192.168.1.6"
-            android:inputType="text"
-            android:padding="14dp"
-            android:textSize="16sp"
-            android:layout_marginBottom="12dp" />
+            <EditText
+                android:id="@+id/etIp"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:background="#1E293B"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B"
+                android:hint="192.168.1.6"
+                android:text="192.168.1.6"
+                android:inputType="text"
+                android:padding="12dp"
+                android:textSize="15sp"
+                android:layout_marginEnd="8dp" />
+
+            <Button
+                android:id="@+id/btnCenter"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:text="توسيط"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold"
+                android:backgroundTint="#0EA5E9" />
+        </LinearLayout>
 
         <Button
             android:id="@+id/btnToggleGyro"
             android:layout_width="match_parent"
-            android:layout_height="54dp"
-            android:text="تشغيل الفأرة الهوائية"
+            android:layout_height="52dp"
+            android:text="تشغيل الفأرة الهوائية (مع توسيط المؤشر)"
             android:textColor="#FFFFFF"
             android:textStyle="bold"
-            android:textSize="16sp"
+            android:textSize="15sp"
             android:backgroundTint="#2563EB"
             android:layout_marginBottom="12dp" />
+
+        <!-- مؤشر الاتجاه المرئي على شاشة الهاتف -->
+        <FrameLayout
+            android:id="@+id/radarBox"
+            android:layout_width="match_parent"
+            android:layout_height="126dp"
+            android:background="#162032"
+            android:layout_marginBottom="10dp">
+
+            <View
+                android:layout_width="2dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="center"
+                android:background="#26354D" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="2dp"
+                android:layout_gravity="center"
+                android:background="#26354D" />
+
+            <View
+                android:id="@+id/cursorDot"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:layout_gravity="center"
+                android:background="#38BDF8" />
+
+            <TextView
+                android:id="@+id/tvDirection"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|center_horizontal"
+                android:padding="6dp"
+                android:text="الاتجاه: في الوسط"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp" />
+        </FrameLayout>
 
         <TextView
             android:id="@+id/tvSensLabel"
@@ -71,7 +118,7 @@
             android:text="حساسية الحركة: 16"
             android:textColor="#CBD5E1"
             android:textSize="13sp"
-            android:paddingBottom="4dp" />
+            android:paddingBottom="2dp" />
 
         <SeekBar
             android:id="@+id/sbSensitivity"
@@ -79,18 +126,35 @@
             android:layout_height="wrap_content"
             android:max="40"
             android:progress="16"
-            android:layout_marginBottom="16dp" />
+            android:layout_marginBottom="12dp" />
 
-        <Button
-            android:id="@+id/btnVoice"
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:text="تشغيل الأوامر الصوتية"
-            android:textColor="#FFFFFF"
-            android:textStyle="bold"
-            android:textSize="16sp"
-            android:backgroundTint="#16A34A"
-            android:layout_marginBottom="10dp" />
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="8dp">
+
+            <Button
+                android:id="@+id/btnVoice"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_weight="1"
+                android:text="تحدّث بأمر صوتي"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold"
+                android:textSize="15sp"
+                android:backgroundTint="#16A34A"
+                android:layout_marginEnd="8dp" />
+
+            <Button
+                android:id="@+id/btnVoiceLang"
+                android:layout_width="wrap_content"
+                android:layout_height="52dp"
+                android:text="عربي"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold"
+                android:backgroundTint="#475569" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/tvLastVoice"
@@ -98,26 +162,26 @@
             android:layout_height="wrap_content"
             android:background="#162032"
             android:textColor="#E2E8F0"
-            android:text="الأوامر: انقر | يمين | مرتين | انزل | اطلع | دخول | رجوع | اكتب ..."
+            android:text="اضغط «تحدّث بأمر صوتي» ثم انطق: انقر | يمين | مرتين | انزل | اطلع | دخول | رجوع | اكتب ..."
             android:textSize="13sp"
-            android:padding="12dp"
-            android:layout_marginBottom="16dp" />
+            android:padding="11dp"
+            android:layout_marginBottom="12dp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:weightSum="2"
-            android:layout_marginBottom="10dp">
+            android:layout_marginBottom="8dp">
 
             <Button
                 android:id="@+id/btnLeftClick"
                 android:layout_width="0dp"
-                android:layout_height="68dp"
+                android:layout_height="60dp"
                 android:layout_weight="1"
                 android:text="نقر أيسر"
                 android:textColor="#FFFFFF"
-                android:textSize="16sp"
+                android:textSize="15sp"
                 android:textStyle="bold"
                 android:backgroundTint="#334155"
                 android:layout_marginEnd="6dp" />
@@ -125,11 +189,11 @@
             <Button
                 android:id="@+id/btnRightClick"
                 android:layout_width="0dp"
-                android:layout_height="68dp"
+                android:layout_height="60dp"
                 android:layout_weight="1"
                 android:text="نقر أيمن"
                 android:textColor="#FFFFFF"
-                android:textSize="16sp"
+                android:textSize="15sp"
                 android:textStyle="bold"
                 android:backgroundTint="#334155"
                 android:layout_marginStart="6dp" />
@@ -140,12 +204,12 @@
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:weightSum="2"
-            android:layout_marginBottom="16dp">
+            android:layout_marginBottom="12dp">
 
             <Button
                 android:id="@+id/btnScrollUp"
                 android:layout_width="0dp"
-                android:layout_height="52dp"
+                android:layout_height="48dp"
                 android:layout_weight="1"
                 android:text="تمرير للأعلى"
                 android:textColor="#FFFFFF"
@@ -155,7 +219,7 @@
             <Button
                 android:id="@+id/btnScrollDown"
                 android:layout_width="0dp"
-                android:layout_height="52dp"
+                android:layout_height="48dp"
                 android:layout_weight="1"
                 android:text="تمرير للأسفل"
                 android:textColor="#FFFFFF"
@@ -166,9 +230,9 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="ميزة للشاشة المعطّلة: زر رفع الصوت = نقر أيسر، وزر خفض الصوت = نقر أيمن."
+            android:text="أزرار الصوت الجانبية: رفع = نقر أيسر | خفض = نقر أيمن."
             android:textColor="#94A3B8"
-            android:textSize="12.5sp"
+            android:textSize="12sp"
             android:gravity="center" />
 
     </LinearLayout>
