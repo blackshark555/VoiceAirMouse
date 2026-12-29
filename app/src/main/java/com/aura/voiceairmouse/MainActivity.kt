@@ -643,6 +643,81 @@ class MainActivity : Activity(), SensorEventListener {
                 sendUdp("T,${raw.substring(5).trim()}")
                 return true
             }
+            // --- أوامر إنزال النوافذ (سطح المكتب) ---
+            text.contains("إنزال النوافذ") || text.contains("انزال النوافذ") ||
+                text.contains("تصغير النوافذ") || text.contains("سطح المكتب") ||
+                text.contains("إخفاء النوافذ") || text.contains("اخفاء النوافذ") ||
+                text.contains("bureau") || text.contains("réduire") || text.contains("reduire") ||
+                text.contains("minimiser") || text.contains("desktop") || text.contains("minimize") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("K,wind")
+                return true
+            }
+            // --- أوامر التحرك بقدر صفحة (وورد / إكسل / باوربوينت) ---
+            text.contains("صفحة لليمين") || text.contains("صفحة إلى اليمين") || text.contains("صفحة الى اليمين") ||
+                text.contains("صفحة يمين") || text.contains("ورقة يمين") || text.contains("الشريحة التالية") ||
+                text.contains("page droite") || text.contains("page à droite") || text.contains("page a droite") ||
+                text.contains("diapositive suivante") || text.contains("page right") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("K,pgright")
+                return true
+            }
+            text.contains("صفحة لليسار") || text.contains("صفحة إلى اليسار") || text.contains("صفحة الى اليسار") ||
+                text.contains("صفحة يسار") || text.contains("ورقة يسار") || text.contains("الشريحة السابقة") ||
+                text.contains("page gauche") || text.contains("page à gauche") || text.contains("page a gauche") ||
+                text.contains("diapositive précédente") || text.contains("diapositive precedente") ||
+                text.contains("page left") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("K,pgleft")
+                return true
+            }
+            text.contains("صفحة للأعلى") || text.contains("صفحة للاعلى") || text.contains("صفحة إلى الأعلى") ||
+                text.contains("صفحة الى الاعلى") || text.contains("صفحة فوق") || text.contains("صفحة أعلى") ||
+                text.contains("صفحة اعلى") || text.contains("page haut") || text.contains("page précédente") ||
+                text.contains("page precedente") || text.contains("page en haut") || text.contains("page up") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("K,pgup")
+                return true
+            }
+            text.contains("صفحة للأسفل") || text.contains("صفحة للاسفل") || text.contains("صفحة إلى الأسفل") ||
+                text.contains("صفحة الى الاسفل") || text.contains("صفحة تحت") || text.contains("صفحة أسفل") ||
+                text.contains("صفحة اسفل") || text.contains("صفحة تالية") || text.contains("page bas") ||
+                text.contains("page suivante") || text.contains("page en bas") || text.contains("page down") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("K,pgdn")
+                return true
+            }
+            // --- أوامر التحرك بالأسهم (يمين / يسار / أعلى / أسفل) ---
+            text.contains("تحرك إلى اليمين") || text.contains("تحرك الى اليمين") || text.contains("تحرك لليمين") ||
+                text.contains("تحرك يمين") || text.contains("اذهب لليمين") || text.contains("à droite") ||
+                text.contains("a droite") || text.contains("move right") || text.contains("go right") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("K,right")
+                return true
+            }
+            text.contains("تحرك إلى اليسار") || text.contains("تحرك الى اليسار") || text.contains("تحرك لليسار") ||
+                text.contains("تحرك يسار") || text.contains("اذهب لليسار") || text.contains("à gauche") ||
+                text.contains("a gauche") || text.contains("move left") || text.contains("go left") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("K,left")
+                return true
+            }
+            text.contains("تحرك إلى الأعلى") || text.contains("تحرك الى الاعلى") || text.contains("تحرك للأعلى") ||
+                text.contains("تحرك للاعلى") || text.contains("تحرك فوق") || text.contains("تحرك أعلى") ||
+                text.contains("تحرك اعلى") || text.contains("en haut") || text.contains("aller en haut") ||
+                text.contains("move up") || text.contains("go up") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("K,up")
+                return true
+            }
+            text.contains("تحرك إلى الأسفل") || text.contains("تحرك الى الاسفل") || text.contains("تحرك للأسفل") ||
+                text.contains("تحرك للاسفل") || text.contains("تحرك تحت") || text.contains("تحرك أسفل") ||
+                text.contains("تحرك اسفل") || text.contains("en bas") || text.contains("aller en bas") ||
+                text.contains("move down") || text.contains("go down") -> {
+                tvLastVoice.text = "أمر منفّذ: $raw"
+                sendUdp("K,down")
+                return true
+            }
             text.contains("توسيط") || text.contains("وسط") || text.contains("centrer") || text.contains("centre") || text.contains("center") -> {
                 tvLastVoice.text = "أمر منفّذ: $raw"
                 centerBoth()
