@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -26,6 +27,7 @@ import android.speech.SpeechRecognizer
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -65,6 +67,11 @@ class MainActivity : Activity(), SensorEventListener {
     // المؤشر السهمي العائم فوق واجهة الهاتف
     private var overlayView: ImageView? = null
     private var overlayParams: WindowManager.LayoutParams? = null
+
+    // زر الميكروفون العائم الصغير (الضغط للتكلم - قابل للسحب)
+    private var micOverlayBtn: TextView? = null
+    private var micOverlayParams: WindowManager.LayoutParams? = null
+    private var isListeningOnce = false
     private var overlayX = 0f
     private var overlayY = 0f
     private var screenW = 1080f
@@ -153,8 +160,8 @@ class MainActivity : Activity(), SensorEventListener {
             langIndex = (langIndex + 1) % voiceLangs.size
             btnVoiceLang.text = "لغة الأوامر الصوتية: ${voiceLangLabels[langIndex]}"
             prefs.edit().putInt("lang_index", langIndex).apply()
-            if (isConnected) {
-                restartVoiceLoopSoon(400L)
+            if (isConnected && isListeningOnce) {
+                stopListeningSession()
             }
         }
 
@@ -193,7 +200,7 @@ class MainActivity : Activity(), SensorEventListener {
         isConnected = true
         btnConnect.text = "متصل"
         btnConnect.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF16A34A.toInt())
-        tvStatus.text = "تم الاتصال — المؤشر في الوسط والصوت يعمل في الخلفية"
+        tvStatus.text = "متصل — اضغط زر الميكروفون العائم عند الحاجة للتكلم"
 
         // 3) تفعيل مستشعر الحركة + توسيط المؤشر
         val sensor = if (usingFallbackAccel) accelSensor else gyroSensor
@@ -202,12 +209,10 @@ class MainActivity : Activity(), SensorEventListener {
         }
         centerBoth()
 
-        // 4) إظهار سهم الفأرة الحقيقي العائم على شاشة الهاتف
+        // 4) إظهار سهم الفأرة الحقيقي العائم + زر الميكروفون العائم الصغير
         showOverlayArrow()
-
-        // 5) كتم نغمة بدء/إيقاف الميكروفون (الطنطنة) فقط أثناء الاتصال دون المساس بصوت الوسائط
-        muteRecognitionChime(true)
-        startVoiceLoop()
+        showFloatingMicButton()
+        tvLastVoice.text = "جاهز — اضغط زر الميكروفون العائم للتكلم" 
 
         // 6) إخفاء البرنامج في الخلفية تلقائياً
         handler.postDelayed({
@@ -219,8 +224,8 @@ class MainActivity : Activity(), SensorEventListener {
         isConnected = false
         handler.removeCallbacksAndMessages(null)
         sensorManager.unregisterListener(this)
-        stopVoiceClean()
-        muteRecognitionChime(false)
+        stopListeningSession()
+        removeFloatingMicButton()
         removeOverlayArrow()
 
         btnConnect.text = "غير متصل"
@@ -268,6 +273,112 @@ class MainActivity : Activity(), SensorEventListener {
         try { windowManager.removeView(v) } catch (_: Exception) {}
         overlayView = null
         overlayParams = null
+    }
+
+    private fun makeMicBg(listening: Boolean): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (listening) 0xFFDC2626.toInt() else 0xE60F172A.toInt())
+            setStroke(
+                4,
+                if (listening) 0xFFFCA5A5.toInt() else 0xFF38BDF8.toInt()
+            )
+        }
+    }
+
+    private fun updateFloatingMicVisual(listening: Boolean) {
+        handler.post {
+            val btn = micOverlayBtn ?: return@post
+            btn.background = makeMicBg(listening)
+            btn.text = if (listening) "●" else "🎤"
+            btn.textSize = if (listening) 24f else 22f
+        }
+    }
+
+    private fun showFloatingMicButton() {
+        removeFloatingMicButton()
+        updateScreenMetrics()
+
+        val sizePx = (58 * resources.displayMetrics.density).toInt().coerceAtLeast(110)
+        val btn = TextView(this).apply {
+            text = "🎤"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
+            background = makeMicBg(false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                elevation = 14f
+            }
+        }
+
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val params = WindowManager.LayoutParams(
+            sizePx,
+            sizePx,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (screenW - sizePx - 28).toInt().coerceAtLeast(16)
+            y = (screenH * 0.62f).toInt()
+        }
+
+        // دعم السحب لتحريك الزر لأي مكان، والنقر القصير لفتح الميكروفون أو إيقافه
+        var startX = 0
+        var startY = 0
+        var downRawX = 0f
+        var downRawY = 0f
+        var moved = false
+
+        btn.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = params.x
+                    startY = params.y
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (abs(dx) > 12f || abs(dy) > 12f) moved = true
+                    if (moved) {
+                        params.x = (startX + dx.toInt()).coerceIn(0, (screenW - sizePx).toInt().coerceAtLeast(0))
+                        params.y = (startY + dy.toInt()).coerceIn(0, (screenH - sizePx).toInt().coerceAtLeast(0))
+                        try { windowManager.updateViewLayout(v, params) } catch (_: Exception) {}
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) {
+                        toggleSingleVoiceListen()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        windowManager.addView(btn, params)
+        micOverlayBtn = btn
+        micOverlayParams = params
+    }
+
+    private fun removeFloatingMicButton() {
+        val v = micOverlayBtn ?: return
+        try { windowManager.removeView(v) } catch (_: Exception) {}
+        micOverlayBtn = null
+        micOverlayParams = null
     }
 
     private fun centerBoth() {
@@ -370,50 +481,59 @@ class MainActivity : Activity(), SensorEventListener {
         speechRecognizer = null
     }
 
-    private fun restartVoiceLoopSoon(delayMs: Long) {
+    private fun toggleSingleVoiceListen() {
         if (!isConnected) return
-        handler.postDelayed({
-            if (isConnected) startVoiceLoop()
-        }, delayMs)
+        if (isListeningOnce) {
+            stopListeningSession()
+            tvLastVoice.text = "تم إغلاق الميكروفون"
+        } else {
+            startListeningOnce()
+        }
     }
 
-    private fun startVoiceLoop() {
+    private fun stopListeningSession() {
+        isListeningOnce = false
+        stopVoiceClean()
+        muteRecognitionChime(false)
+        updateFloatingMicVisual(false)
+    }
+
+    private fun startListeningOnce() {
         if (!isConnected) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             tvLastVoice.text = "خدمة التعرّف الصوتي غير متوفرة في هذا الهاتف."
             return
         }
         stopVoiceClean()
+        isListeningOnce = true
+        updateFloatingMicVisual(true)
+        muteRecognitionChime(true)
+
         handler.post {
-            if (!isConnected) return@post
+            if (!isConnected || !isListeningOnce) return@post
             try {
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
                 speechRecognizer?.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) { tvLastVoice.text = "أستمع الآن..." }
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        tvLastVoice.text = "أستمع الآن..."
+                    }
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
                     override fun onError(error: Int) {
-                        if (!isConnected) return
-                        // إذا لم تكن اللغة العربية مثبتة في الهاتف ننتقل تلقائياً للفرنسية بدون توقف
                         if ((error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
                                 error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) && langIndex != 0) {
                             langIndex = 0
                             btnVoiceLang.text = "لغة الأوامر الصوتية: ${voiceLangLabels[0]}"
-                            tvLastVoice.text = "حزمة العربية غير متاحة في Google — تم التبديل للفرنسية"
-                            restartVoiceLoopSoon(1000L)
-                            return
+                            tvLastVoice.text = "حزمة العربية غير متاحة — تم التبديل للفرنسية"
+                        } else if (error != SpeechRecognizer.ERROR_CLIENT) {
+                            tvLastVoice.text = "لم يُلتقط أمر — اضغط الزر العائم وحاول مجدداً"
                         }
-                        val waitMs = when (error) {
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 2200L
-                            SpeechRecognizer.ERROR_NO_MATCH,
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 1800L
-                            else -> 1500L
-                        }
-                        restartVoiceLoopSoon(waitMs)
+                        stopListeningSession()
                     }
                     override fun onPartialResults(partialResults: Bundle?) {
+                        if (!isListeningOnce) return
                         val now = System.currentTimeMillis()
                         if (now - lastCommandAtMs < commandCooldownMs) return
                         val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return
@@ -421,7 +541,7 @@ class MainActivity : Activity(), SensorEventListener {
                             val c = cand.trim()
                             if (c.isNotEmpty() && tryMatchVoiceCommand(c, false)) {
                                 lastCommandAtMs = now
-                                restartVoiceLoopSoon(900L)
+                                stopListeningSession()
                                 break
                             }
                         }
@@ -430,7 +550,6 @@ class MainActivity : Activity(), SensorEventListener {
                         val now = System.currentTimeMillis()
                         val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
                         if (list.isNotEmpty() && now - lastCommandAtMs >= commandCooldownMs) {
-                            // فحص أفضل 5 احتمالات حتى يلتقط الأمر بدقة مع الصوت العادي
                             var matched = false
                             for (cand in list) {
                                 val c = cand.trim()
@@ -445,7 +564,7 @@ class MainActivity : Activity(), SensorEventListener {
                                 if (first.isNotEmpty()) tryMatchVoiceCommand(first, true)
                             }
                         }
-                        restartVoiceLoopSoon(900L)
+                        stopListeningSession()
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
@@ -458,14 +577,15 @@ class MainActivity : Activity(), SensorEventListener {
                     putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 900L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 800L)
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
                     putExtra("android.speech.extra.DICTATION_MODE", false)
                 }
                 speechRecognizer?.startListening(intent)
             } catch (_: Exception) {
-                restartVoiceLoopSoon(1600L)
+                stopListeningSession()
+                tvLastVoice.text = "تعذّر تشغيل الميكروفون — حاول مجدداً"
             }
         }
     }
