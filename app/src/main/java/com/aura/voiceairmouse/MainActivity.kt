@@ -59,6 +59,9 @@ class MainActivity : Activity(), SensorEventListener {
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var isConnected = false
+    private var handMode = false
+    private val reqCamera = 102
+    private val reqHand = 103
     private var chimeMuted = false
     private var lastCommandAtMs = 0L
     private var commandCooldownMs = 1400L
@@ -165,6 +168,13 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
 
+        findViewById<Button>(R.id.btnHand).setOnClickListener {
+            prefs.edit().putString("pc_ip", etIp.text.toString().trim()).apply()
+            if (isConnected) disconnectAll()
+            handMode = true
+            connectAll()
+        }
+
         findViewById<Button>(R.id.btnLeftClick).setOnClickListener { sendUdp("C,L") }
         findViewById<Button>(R.id.btnRightClick).setOnClickListener { sendUdp("C,R") }
     }
@@ -186,6 +196,13 @@ class MainActivity : Activity(), SensorEventListener {
             return
         }
 
+        if (handMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), reqCamera)
+            return
+        }
+
         // 2) طلب إذن الظهور فوق التطبيقات لإظهار سهم الفأرة في الخلفية
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             tvStatus.text = "اسمح أولاً بخاصية الظهور فوق التطبيقات ثم اضغط «غير متصل» مجدداً"
@@ -201,6 +218,18 @@ class MainActivity : Activity(), SensorEventListener {
         btnConnect.text = "متصل"
         btnConnect.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF16A34A.toInt())
         tvStatus.text = "متصل — اضغط زر الميكروفون العائم عند الحاجة للتكلم"
+
+        // وضع اليد: الكاميرا تعمل في الواجهة، بدون جايروسكوب، ويبقى زر الميكروفون العائم
+        if (handMode) {
+            showFloatingMicButton()
+            startActivityForResult(
+                Intent(this, HandActivity::class.java)
+                    .putExtra("ip", etIp.text.toString().trim())
+                    .putExtra("sensitivity", sensitivity),
+                reqHand
+            )
+            return
+        }
 
         // 3) تفعيل مستشعر الحركة + توسيط المؤشر
         val sensor = if (usingFallbackAccel) accelSensor else gyroSensor
@@ -222,6 +251,10 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun disconnectAll() {
         isConnected = false
+        if (handMode) {
+            handMode = false
+            finishActivity(reqHand)
+        }
         handler.removeCallbacksAndMessages(null)
         sensorManager.unregisterListener(this)
         stopListeningSession()
@@ -453,11 +486,16 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == reqAudio && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+        if ((requestCode == reqAudio || requestCode == reqCamera) && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             connectAll()
         } else {
-            tvStatus.text = "يجب منح إذن الميكروفون لتشغيل الأوامر الصوتية"
+            tvStatus.text = "يجب منح إذن الميكروفون والكاميرا"
         }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == reqHand && handMode) disconnectAll()
     }
 
     private fun muteRecognitionChime(mute: Boolean) {

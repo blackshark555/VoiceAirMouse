@@ -75,9 +75,21 @@ if IS_WINDOWS:
         "down": 0x28,
         "left": 0x25,
         "right": 0x27,
+        "pgup": 0x21,
+        "pgdn": 0x22,
+        "pgleft": 0x21,
+        "pgright": 0x22,
+        "volup": 0xAF,
+        "voldown": 0xAE,
+        "mute": 0xAD,
+        "play": 0xB3,
     }
 
     def press_key(name: str):
+        if name.lower() == "wind":  # Win + D shows the desktop
+            for key, flags in ((0x5B, 0), (0x44, 0), (0x44, KEYEVENTF_KEYUP), (0x5B, KEYEVENTF_KEYUP)):
+                user32.keybd_event(key, 0, flags, 0)
+            return
         vk = VK_MAP.get(name.lower())
         if vk:
             user32.keybd_event(vk, 0, 0, 0)

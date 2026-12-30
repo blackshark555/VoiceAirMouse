@@ -46,6 +46,16 @@
             android:gravity="center"
             android:paddingBottom="16dp" />
 
+        <Button
+            android:id="@+id/btnHand"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:text="✋ التحكم بحركة اليد"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"
+            android:backgroundTint="#0369A1"
+            android:layout_marginBottom="12dp" />
+
         <!-- عنوان الكمبيوتر أو التلفاز -->
         <TextView
             android:layout_width="match_parent"
