@@ -56,6 +56,16 @@
             android:backgroundTint="#0369A1"
             android:layout_marginBottom="12dp" />
 
+        <Button
+            android:id="@+id/btnPhone"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:text="📱 التحكم في الهاتف (تشغيل / إيقاف)"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"
+            android:backgroundTint="#7C3AED"
+            android:layout_marginBottom="12dp" />
+
         <!-- عنوان الكمبيوتر أو التلفاز -->
         <TextView
             android:layout_width="match_parent"

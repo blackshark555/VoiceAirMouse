@@ -175,6 +175,8 @@ class MainActivity : Activity(), SensorEventListener {
             connectAll()
         }
 
+        findViewById<Button>(R.id.btnPhone).setOnClickListener { togglePhoneMode() }
+
         findViewById<Button>(R.id.btnLeftClick).setOnClickListener { sendUdp("C,L") }
         findViewById<Button>(R.id.btnRightClick).setOnClickListener { sendUdp("C,R") }
     }
@@ -486,6 +488,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 104) return
         if ((requestCode == reqAudio || requestCode == reqCamera) && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             connectAll()
         } else {
@@ -496,6 +499,31 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == reqHand && handMode) disconnectAll()
+    }
+
+    private fun togglePhoneMode() {
+        val service = Intent(this, HandService::class.java)
+        if (HandService.running) {
+            stopService(service)
+            tvStatus.text = "تم إيقاف التحكم في الهاتف"
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), 104)
+            tvStatus.text = "اسمح بالكاميرا ثم اضغط الزر مجدداً"
+            return
+        }
+        if (PointerService.instance == null) {
+            tvStatus.text = "فعّل «VoiceAirMouse» في إمكانية الوصول ثم اضغط الزر مجدداً"
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return
+        }
+        if (isConnected) disconnectAll()
+        service.putExtra("sensitivity", sensitivity)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(service) else startService(service)
+        moveTaskToBack(true)
     }
 
     private fun muteRecognitionChime(mute: Boolean) {
