@@ -575,6 +575,15 @@ class MainActivity : Activity(), SensorEventListener {
                             langIndex = 0
                             btnVoiceLang.text = "لغة الأوامر الصوتية: ${voiceLangLabels[0]}"
                         }
+                        tvLastVoice.text = when (error) {
+                            1, 2 -> "خطأ $error: لا يوجد اتصال بالإنترنت"
+                            3 -> "خطأ 3: الميكروفون لا يسجل"
+                            6, 7 -> "أستمع... لم ألتقط كلاماً ($error)"
+                            8 -> "خطأ 8: خدمة التعرف مشغولة"
+                            9 -> "خطأ 9: اسمح بإذن الميكروفون للتطبيق ولتطبيق Google"
+                            12, 13 -> "خطأ $error: اللغة غير متاحة"
+                            else -> "خطأ التعرف الصوتي: $error"
+                        }
                         if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) stopListeningSession()
                         else again()
                     }
