@@ -179,6 +179,13 @@ class MainActivity : Activity(), SensorEventListener {
 
         findViewById<Button>(R.id.btnLeftClick).setOnClickListener { sendUdp("C,L") }
         findViewById<Button>(R.id.btnRightClick).setOnClickListener { sendUdp("C,R") }
+        // صوت فقط: إخفاء ما لا يلزم، والاتصال تلقائياً
+        for (id in intArrayOf(R.id.btnHand, R.id.btnPhone, R.id.sbSensitivity, R.id.tvSensLabel, R.id.radarBox, R.id.tvDirection)) {
+            findViewById<android.view.View>(id).visibility = android.view.View.GONE
+        }
+        etIp.inputType = android.text.InputType.TYPE_CLASS_TEXT
+        etIp.hint = "IP#PIN"
+        handler.post { connectAll() }
     }
 
     private fun updateScreenMetrics() {
@@ -205,50 +212,23 @@ class MainActivity : Activity(), SensorEventListener {
             return
         }
 
-        // 2) طلب إذن الظهور فوق التطبيقات لإظهار سهم الفأرة في الخلفية
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-            tvStatus.text = "اسمح أولاً بخاصية الظهور فوق التطبيقات ثم اضغط «غير متصل» مجدداً"
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            startActivity(intent)
-            return
-        }
-
+        getSharedPreferences("airmouse_prefs", Context.MODE_PRIVATE).edit()
+            .putString("pc_ip", etIp.text.toString().trim()).apply()
         isConnected = true
         btnConnect.text = "متصل"
         btnConnect.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF16A34A.toInt())
-        tvStatus.text = "متصل — اضغط زر الميكروفون العائم عند الحاجة للتكلم"
+        tvStatus.text = "رفع الصوت: تشغيل/إيقاف الاستماع — خفض الصوت: نقرة"
+        startListeningOnce()
+    }
 
-        // وضع اليد: الكاميرا تعمل في الواجهة، بدون جايروسكوب، ويبقى زر الميكروفون العائم
-        if (handMode) {
-            showFloatingMicButton()
-            startActivityForResult(
-                Intent(this, HandActivity::class.java)
-                    .putExtra("ip", etIp.text.toString().trim())
-                    .putExtra("sensitivity", sensitivity),
-                reqHand
-            )
-            return
-        }
+    override fun onResume() {
+        super.onResume()
+        if (isConnected) startListeningOnce()
+    }
 
-        // 3) تفعيل مستشعر الحركة + توسيط المؤشر
-        val sensor = if (usingFallbackAccel) accelSensor else gyroSensor
-        if (sensor != null) {
-            sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
-        }
-        centerBoth()
-
-        // 4) إظهار سهم الفأرة الحقيقي العائم + زر الميكروفون العائم الصغير
-        showOverlayArrow()
-        showFloatingMicButton()
-        tvLastVoice.text = "جاهز — اضغط زر الميكروفون العائم للتكلم" 
-
-        // 6) إخفاء البرنامج في الخلفية تلقائياً
-        handler.postDelayed({
-            if (isConnected) moveTaskToBack(true)
-        }, 300L)
+    override fun onPause() {
+        stopListeningSession()
+        super.onPause()
     }
 
     private fun disconnectAll() {
@@ -559,6 +539,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun stopListeningSession() {
         isListeningOnce = false
+        handler.removeCallbacks(restart)
         stopVoiceClean()
         muteRecognitionChime(false)
         updateFloatingMicVisual(false)
@@ -578,6 +559,7 @@ class MainActivity : Activity(), SensorEventListener {
         handler.post {
             if (!isConnected || !isListeningOnce) return@post
             try {
+                stopVoiceClean()
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
                 speechRecognizer?.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
@@ -592,45 +574,15 @@ class MainActivity : Activity(), SensorEventListener {
                                 error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) && langIndex != 0) {
                             langIndex = 0
                             btnVoiceLang.text = "لغة الأوامر الصوتية: ${voiceLangLabels[0]}"
-                            tvLastVoice.text = "حزمة العربية غير متاحة — تم التبديل للفرنسية"
-                        } else if (error != SpeechRecognizer.ERROR_CLIENT) {
-                            tvLastVoice.text = "لم يُلتقط أمر — اضغط الزر العائم وحاول مجدداً"
                         }
-                        stopListeningSession()
+                        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) stopListeningSession()
+                        else again()
                     }
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        if (!isListeningOnce) return
-                        val now = System.currentTimeMillis()
-                        if (now - lastCommandAtMs < commandCooldownMs) return
-                        val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return
-                        for (cand in list) {
-                            val c = cand.trim()
-                            if (c.isNotEmpty() && tryMatchVoiceCommand(c, false)) {
-                                lastCommandAtMs = now
-                                stopListeningSession()
-                                break
-                            }
-                        }
-                    }
+                    override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onResults(results: Bundle?) {
-                        val now = System.currentTimeMillis()
                         val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
-                        if (list.isNotEmpty() && now - lastCommandAtMs >= commandCooldownMs) {
-                            var matched = false
-                            for (cand in list) {
-                                val c = cand.trim()
-                                if (c.isNotEmpty() && tryMatchVoiceCommand(c, false)) {
-                                    lastCommandAtMs = now
-                                    matched = true
-                                    break
-                                }
-                            }
-                            if (!matched) {
-                                val first = list.first().trim()
-                                if (first.isNotEmpty()) tryMatchVoiceCommand(first, true)
-                            }
-                        }
-                        stopListeningSession()
+                        if (list.isNotEmpty() && isListeningOnce) handleSpeech(list)
+                        again()
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
@@ -656,214 +608,127 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun tryMatchVoiceCommand(raw: String, fallbackToType: Boolean): Boolean {
-        val text = raw.lowercase(Locale.ROOT).trim()
+    private val restart = Runnable { if (isConnected && isListeningOnce) startListeningOnce() }
+    private fun again() {
+        handler.removeCallbacks(restart)
+        if (isListeningOnce) handler.postDelayed(restart, 400L)
+    }
 
-        when {
-            text.contains("قطع الاتصال") || text.contains("إيقاف") || text.contains("ايقاف") ||
-                text.contains("arrêter") || text.contains("arreter") || text.contains("stop") ||
-                text.contains("déconnecter") || text.contains("deconnecter") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                disconnectAll()
-                return true
-            }
-            text.contains("رفع الصوت") || text.contains("ارفع الصوت") || text.contains("رقع الصوت") ||
-                text.contains("زود الصوت") || text.contains("علي الصوت") ||
-                text.contains("monter le son") || text.contains("monte le son") || text.contains("augmenter") ||
-                text.contains("plus fort") || text.contains("volume up") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
-                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
-                sendUdp("K,volup")
-                return true
-            }
-            text.contains("خفض الصوت") || text.contains("نقص الصوت") || text.contains("انزل الصوت") ||
-                text.contains("وطي الصوت") || text.contains("baisser le son") || text.contains("baisse le son") ||
-                text.contains("diminuer") || text.contains("moins fort") || text.contains("volume down") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
-                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
-                sendUdp("K,voldown")
-                return true
-            }
-            text.contains("كتم") || text.contains("muet") || text.contains("couper le son") || text.contains("mute") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
-                }
-                sendUdp("K,mute")
-                return true
-            }
-            text.startsWith("اكتب ") -> {
-                tvLastVoice.text = "كتابة: ${raw.substring(5).trim()}"
-                sendUdp("T,${raw.substring(5).trim()}")
-                return true
-            }
-            text.startsWith("écrire ") || text.startsWith("ecrire ") -> {
-                tvLastVoice.text = "كتابة: ${raw.substring(7).trim()}"
-                sendUdp("T,${raw.substring(7).trim()}")
-                return true
-            }
-            text.startsWith("type ") -> {
-                tvLastVoice.text = "كتابة: ${raw.substring(5).trim()}"
-                sendUdp("T,${raw.substring(5).trim()}")
-                return true
-            }
-            // --- أوامر إنزال النوافذ (سطح المكتب) ---
-            text.contains("إنزال النوافذ") || text.contains("انزال النوافذ") ||
-                text.contains("تصغير النوافذ") || text.contains("سطح المكتب") ||
-                text.contains("إخفاء النوافذ") || text.contains("اخفاء النوافذ") ||
-                text.contains("bureau") || text.contains("réduire") || text.contains("reduire") ||
-                text.contains("minimiser") || text.contains("desktop") || text.contains("minimize") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("K,wind")
-                return true
-            }
-            // --- أوامر التحرك بقدر صفحة (وورد / إكسل / باوربوينت) ---
-            text.contains("صفحة لليمين") || text.contains("صفحة إلى اليمين") || text.contains("صفحة الى اليمين") ||
-                text.contains("صفحة يمين") || text.contains("ورقة يمين") || text.contains("الشريحة التالية") ||
-                text.contains("page droite") || text.contains("page à droite") || text.contains("page a droite") ||
-                text.contains("diapositive suivante") || text.contains("page right") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("K,pgright")
-                return true
-            }
-            text.contains("صفحة لليسار") || text.contains("صفحة إلى اليسار") || text.contains("صفحة الى اليسار") ||
-                text.contains("صفحة يسار") || text.contains("ورقة يسار") || text.contains("الشريحة السابقة") ||
-                text.contains("page gauche") || text.contains("page à gauche") || text.contains("page a gauche") ||
-                text.contains("diapositive précédente") || text.contains("diapositive precedente") ||
-                text.contains("page left") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("K,pgleft")
-                return true
-            }
-            text.contains("صفحة للأعلى") || text.contains("صفحة للاعلى") || text.contains("صفحة إلى الأعلى") ||
-                text.contains("صفحة الى الاعلى") || text.contains("صفحة فوق") || text.contains("صفحة أعلى") ||
-                text.contains("صفحة اعلى") || text.contains("page haut") || text.contains("page précédente") ||
-                text.contains("page precedente") || text.contains("page en haut") || text.contains("page up") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("K,pgup")
-                return true
-            }
-            text.contains("صفحة للأسفل") || text.contains("صفحة للاسفل") || text.contains("صفحة إلى الأسفل") ||
-                text.contains("صفحة الى الاسفل") || text.contains("صفحة تحت") || text.contains("صفحة أسفل") ||
-                text.contains("صفحة اسفل") || text.contains("صفحة تالية") || text.contains("page bas") ||
-                text.contains("page suivante") || text.contains("page en bas") || text.contains("page down") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("K,pgdn")
-                return true
-            }
-            // --- أوامر التحرك بالأسهم (يمين / يسار / أعلى / أسفل) ---
-            text.contains("تحرك إلى اليمين") || text.contains("تحرك الى اليمين") || text.contains("تحرك لليمين") ||
-                text.contains("تحرك يمين") || text.contains("اذهب لليمين") || text.contains("à droite") ||
-                text.contains("a droite") || text.contains("move right") || text.contains("go right") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("K,right")
-                return true
-            }
-            text.contains("تحرك إلى اليسار") || text.contains("تحرك الى اليسار") || text.contains("تحرك لليسار") ||
-                text.contains("تحرك يسار") || text.contains("اذهب لليسار") || text.contains("à gauche") ||
-                text.contains("a gauche") || text.contains("move left") || text.contains("go left") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("K,left")
-                return true
-            }
-            text.contains("تحرك إلى الأعلى") || text.contains("تحرك الى الاعلى") || text.contains("تحرك للأعلى") ||
-                text.contains("تحرك للاعلى") || text.contains("تحرك فوق") || text.contains("تحرك أعلى") ||
-                text.contains("تحرك اعلى") || text.contains("en haut") || text.contains("aller en haut") ||
-                text.contains("move up") || text.contains("go up") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("K,up")
-                return true
-            }
-            text.contains("تحرك إلى الأسفل") || text.contains("تحرك الى الاسفل") || text.contains("تحرك للأسفل") ||
-                text.contains("تحرك للاسفل") || text.contains("تحرك تحت") || text.contains("تحرك أسفل") ||
-                text.contains("تحرك اسفل") || text.contains("en bas") || text.contains("aller en bas") ||
-                text.contains("move down") || text.contains("go down") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("K,down")
-                return true
-            }
-            text.contains("توسيط") || text.contains("وسط") || text.contains("centrer") || text.contains("centre") || text.contains("center") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                centerBoth()
-                return true
-            }
-            text.contains("مرتين") || text.contains("double") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("C,D")
-                return true
-            }
-            text.contains("يمين") || text.contains("clic droit") || text.contains("droit") || text.contains("right") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("C,R")
-                return true
-            }
-            text.contains("انقر") || text.contains("اضغط") || text.contains("clique") || text.contains("clic") ||
-                text.contains("click") || text.contains("clik") || text.contains("ok") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("C,L")
-                return true
-            }
-            text.contains("انزل") || text.contains("تحت") || text.contains("descendre") || text.contains("descend") ||
-                text.contains("bas") || text.contains("down") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("S,-240")
-                return true
-            }
-            text.contains("اطلع") || text.contains("فوق") || text.contains("monter") || text.contains("monte") ||
-                text.contains("haut") || text.contains("up") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("S,240")
-                return true
-            }
-            text.contains("دخول") || text.contains("موافق") || text.contains("entrer") || text.contains("entrée") ||
-                text.contains("valider") || text.contains("enter") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("K,enter")
-                return true
-            }
-            text.contains("رجوع") || text.contains("امسح") || text.contains("retour") || text.contains("effacer") || text.contains("back") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("K,back")
-                return true
-            }
-            text.contains("مسافة") || text.contains("espace") || text.contains("space") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("K,space")
-                return true
-            }
-            text.contains("خروج") || text.contains("échap") || text.contains("echap") || text.contains("esc") -> {
-                tvLastVoice.text = "أمر منفّذ: $raw"
-                sendUdp("K,esc")
-                return true
-            }
-        }
+    private var asleep = false
+    private var dictating = false
+    private var lastTyped = 0
+    private var lastAction: (() -> Unit)? = null
 
-        if (fallbackToType) {
-            tvLastVoice.text = "لم يُطابق أمراً (تم تجاهل الضوضاء): $raw"
+    private fun norm(t: String) = t.lowercase(Locale.ROOT)
+        .replace(Regex("[أإآ]"), "ا").replace('ة', 'ه').replace('ى', 'ي')
+        .replace(Regex("[\u064B-\u0652.,!?؟،]"), "")
+        .replace(Regex("\\s+"), " ").trim()
+
+    // تطابق الجملة كاملة فقط، حتى لا ينفذ الكلام العادي أمراً
+    private fun isOne(t: String, vararg words: String) = words.any { norm(it) == t }
+
+    private fun handleSpeech(list: List<String>) {
+        val top = list.first().trim()
+        if (!asleep && top.startsWith("اكتب ")) { // النص الأصلي دون تغيير الحروف
+            val text = top.removePrefix("اكتب ")
+            sendUdp("T,$text ")
+            lastTyped = text.length + 1
+            tvLastVoice.text = "كتبت: $text"
+            return
         }
+        for (c in list) if (run(norm(c))) { tvLastVoice.text = "فهمت: $c"; buzz(); return }
+        val first = list.first().trim()
+        if (dictating && !asleep) {
+            sendUdp("T,$first ")
+            lastTyped = first.length + 1
+            tvLastVoice.text = "كتبت: $first"
+        } else tvLastVoice.text = "لم أفهم: $first"
+    }
+
+    @Suppress("DEPRECATION")
+    private fun buzz() {
+        (getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator).vibrate(40L)
+    }
+
+    private fun act(a: () -> Unit): Boolean { lastAction = a; a(); return true }
+    private fun send(p: String) = act { sendUdp(p) }
+
+    private fun run(t: String): Boolean {
+        if (isOne(t, "استيقظ", "فيق", "réveille-toi", "wake up")) { asleep = false; return true }
+        if (asleep) return false
+        if (isOne(t, "نم", "ارقد", "dors", "sleep")) { asleep = true; return true }
+        if (isOne(t, "ابدا الكتابه", "ابدا كتابه", "mode écriture")) { dictating = true; return true }
+        if (isOne(t, "توقف عن الكتابه", "حبس الكتابه", "fin écriture")) { dictating = false; return true }
+        if (isOne(t, "نقطه", "point")) return send("T,. ")
+        if (isOne(t, "فاصله", "virgule")) return send("T,، ")
+        if (isOne(t, "سطر جديد", "à la ligne", "دخول", "entrer")) return send("K,enter")
+        if (isOne(t, "امسح", "محي", "efface")) {
+            val n = if (dictating && lastTyped > 0) lastTyped else 1
+            lastTyped = 0
+            sendUdp("B,$n")
+            return true
+        }
+        // أثناء الإملاء تُكتب بقية الكلمات كما هي
+        if (dictating) return false
+
+        if (isOne(t, "زيد", "مره اخري", "كمان", "encore")) { lastAction?.invoke(); return true }
+
+        // حركة المؤشر: "يمين"، "يمين شويه"، "فوق بزاف"
+        var base = t
+        var step = 100
+        if (t.endsWith(" شويه") || t.endsWith(" قليلا")) { step = 25; base = t.substringBeforeLast(' ') }
+        if (t.endsWith(" بزاف") || t.endsWith(" كثيرا")) { step = 350; base = t.substringBeforeLast(' ') }
+        if (isOne(base, "يمين", "à droite")) return send("M,$step,0")
+        if (isOne(base, "يسار", "ليسر", "à gauche")) return send("M,-$step,0")
+        if (isOne(base, "فوق", "en haut")) return send("M,0,-$step")
+        if (isOne(base, "تحت", "لتحت", "en bas")) return send("M,0,$step")
+        if (isOne(base, "انزل", "هود", "descends")) return send("S,${-step * 3}")
+        if (isOne(base, "اطلع", "monte")) return send("S,${step * 3}")
+
+        if (isOne(t, "انقر", "اضغط", "كليك", "كليكي", "كليكي هنا", "clique")) return send("C,L")
+        if (isOne(t, "مرتين", "نقرتين", "double clic")) return send("C,D")
+        if (isOne(t, "كليك يمين", "نقر يمين", "clic droit")) return send("C,R")
+        if (isOne(t, "افتح يوتيوب", "حل يوتيوب", "ouvre youtube")) return send("O,youtube")
+        if (isOne(t, "افتح فيسبوك", "حل فيسبوك", "ouvre facebook")) return send("O,facebook")
+        if (isOne(t, "افتح كروم", "ouvre chrome")) return send("O,chrome")
+        if (isOne(t, "افتح وورد", "ouvre word")) return send("O,word")
+        if (isOne(t, "اغلق النافذه", "سكر النافذه", "ferme la fenêtre")) return send("K,closewin")
+        if (isOne(t, "احفظ", "سجل", "enregistre")) return send("K,save")
+        if (isOne(t, "سطح المكتب", "le bureau")) return send("K,wind")
+        if (isOne(t, "رجوع", "ارجع", "retour")) return send("K,browserback")
+        if (isOne(t, "خروج", "échap")) return send("K,esc")
+        if (isOne(t, "ارفع الصوت", "monte le son")) return send("K,volup")
+        if (isOne(t, "اخفض الصوت", "نقص الصوت", "baisse le son")) return send("K,voldown")
+        if (isOne(t, "كتم", "muet")) return send("K,mute")
+        if (isOne(t, "وقف", "شغل", "pause", "play")) return send("K,play")
         return false
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-            sendUdp("C,L")
+            if (event?.repeatCount == 0) {
+                if (!isConnected) connectAll()
+                else if (isListeningOnce) { stopListeningSession(); tvLastVoice.text = "الاستماع متوقف" }
+                else startListeningOnce()
+                buzz()
+            }
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            sendUdp("C,R")
+            if (event?.repeatCount == 0) sendUdp("C,L")
             return true
         }
         return super.onKeyDown(keyCode, event)
     }
 
     private fun sendUdp(payload: String) {
-        val ip = etIp.text.toString().trim()
+        val field = etIp.text.toString().trim()
+        val ip = field.substringBefore('#').trim()
+        val pin = field.substringAfter('#', "").trim()
         if (ip.isEmpty()) return
         executor.execute {
             try {
-                val bytes = payload.toByteArray(Charsets.UTF_8)
+                val bytes = "$pin|$payload".toByteArray(Charsets.UTF_8)
                 val addr = InetAddress.getByName(ip)
                 val socket = DatagramSocket()
                 val packet = DatagramPacket(bytes, bytes.size, addr, udpPort)

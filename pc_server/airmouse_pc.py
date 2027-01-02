@@ -5,6 +5,8 @@
 """
 
 import ctypes
+import os
+import secrets
 import socket
 import sys
 
@@ -32,8 +34,13 @@ if IS_WINDOWS:
             ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
         ]
 
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long), ("mouseData", ctypes.c_ulong),
+                    ("dwFlags", ctypes.c_ulong), ("time", ctypes.c_ulong),
+                    ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong))]
+
     class INPUT_UNION(ctypes.Union):
-        _fields_ = [("ki", KEYBDINPUT)]
+        _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
 
     class INPUT(ctypes.Structure):
         _fields_ = [("type", ctypes.c_ulong), ("ii", INPUT_UNION)]
@@ -85,7 +92,19 @@ if IS_WINDOWS:
         "play": 0xB3,
     }
 
+    def combo(*keys):
+        for k in keys:
+            user32.keybd_event(k, 0, 0, 0)
+        for k in reversed(keys):
+            user32.keybd_event(k, 0, KEYEVENTF_KEYUP, 0)
+
     def press_key(name: str):
+        if name == "closewin":
+            return combo(0x12, 0x73)  # Alt+F4
+        if name == "save":
+            return combo(0x11, 0x53)  # Ctrl+S
+        if name == "browserback":
+            return combo(0xA6)
         if name.lower() == "wind":  # Win + D shows the desktop
             for key, flags in ((0x5B, 0), (0x44, 0), (0x44, KEYEVENTF_KEYUP), (0x5B, KEYEVENTF_KEYUP)):
                 user32.keybd_event(key, 0, flags, 0)
@@ -102,6 +121,29 @@ else:
     def press_key(name: str): print(f"[KEY] {name}")
 
 
+APPS = {"youtube": "https://youtube.com", "facebook": "https://facebook.com",
+        "chrome": "chrome", "word": "winword"}
+
+
+def open_app(name: str):
+    target = APPS.get(name)  # قائمة محددة فقط
+    if not target:
+        return
+    try:
+        os.startfile(target)
+    except (OSError, AttributeError):
+        print("تعذّر فتح", name)
+
+
+def load_pin() -> str:
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pin.txt")
+    if not os.path.exists(path):
+        with open(path, "w") as f:
+            f.write(str(1000 + secrets.randbelow(9000)))
+    with open(path) as f:
+        return f.read().strip()
+
+
 def get_local_ip() -> str:
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -115,36 +157,46 @@ def get_local_ip() -> str:
 
 def main():
     ip = get_local_ip()
+    pin = load_pin()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("0.0.0.0", UDP_PORT))
     print("=" * 52)
     print("  Voice AirMouse PC Receiver")
     print(f"  PC IP Address : {ip}")
     print(f"  UDP Port      : {UDP_PORT}")
-    print("  Enter this IP inside the Android app.")
+    print(f"  Enter in the app: {ip}#{pin}")
     print("=" * 52)
 
     try:
         while True:
             raw, _addr = sock.recvfrom(4096)
-            msg = raw.decode("utf-8", errors="ignore").strip()
-            if not msg:
+            msg = raw.decode("utf-8", errors="ignore")
+            got, sep, msg = msg.partition("|")
+            if not sep or got != pin or not msg:
                 continue
             parts = msg.split(",", 2)
             cmd = parts[0]
-            if cmd == "M" and len(parts) == 3:
-                move_mouse(int(float(parts[1])), int(float(parts[2])))
-            elif cmd == "C" and len(parts) >= 2:
-                click(parts[1])
-            elif cmd == "S" and len(parts) >= 2:
-                scroll(int(float(parts[1])))
-            elif cmd == "K" and len(parts) >= 2:
-                press_key(parts[1])
-            elif cmd == "T" and len(parts) >= 2:
-                # النص يبدأ بعد أول فاصلة مباشرة
-                send_unicode_text(msg[2:])
-            elif cmd == "PING":
-                sock.sendto(b"PONG", _addr)
+            try:
+                if cmd == "M" and len(parts) == 3:
+                    move_mouse(int(float(parts[1])), int(float(parts[2])))
+                elif len(parts) < 2:
+                    if cmd == "PING":
+                        sock.sendto(b"PONG", _addr)
+                elif cmd == "C":
+                    click(parts[1])
+                elif cmd == "S":
+                    scroll(int(float(parts[1])))
+                elif cmd == "K":
+                    press_key(parts[1])
+                elif cmd == "B":
+                    for _ in range(min(int(parts[1]), 500)):
+                        press_key("back")
+                elif cmd == "O":
+                    open_app(parts[1])
+                elif cmd == "T":
+                    send_unicode_text(msg[2:])
+            except (ValueError, OverflowError, ctypes.ArgumentError):
+                print("رسالة غير صالحة")
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
